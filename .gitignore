@@ -1,0 +1,24 @@
+# Build products
+*.exe
+*.pdb
+*.ico
+bin/
+obj/
+.vs/
+.vscode/
+# Local usage records, settings and test artifacts
+ScreenTimeLocal/
+*.csv
+*.tsv
+*.ini
+*.new
+*.log
+*.zip
+summary-*.json
+sample.json
+ok.txt
+error.txt
+.env*
+*.png
+!docs/review.png
+!docs/week.png
