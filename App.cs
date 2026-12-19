@@ -51,7 +51,7 @@ partial class ScreenApp {
         win.Closing+=(o,e)=>{if(!quitting){e.Cancel=true;win.Hide();tracker.flush();}};
         on("review",()=>view(true,false));on("day",()=>view(false,false));on("week",()=>view(false,true));on("budget",budget);on("rules",guide);
         on("today",()=>{date=DateTime.Today;refresh();});on("prev",()=>navigate(-1));on("next",()=>navigate(1));
-        on("pause",toggle);on("options",settings);
+        on("pause",toggle);on("options",settings);initExtra();
     }
     static void toggle(){
         tracker.paused=!tracker.paused;tracker.separate=true;tracker.flush();updateReport(true);updateTray();refresh();
@@ -72,6 +72,8 @@ partial class ScreenApp {
     static void settings(){
         var menu=new ContextMenu();
         var auto=item("登录 Windows 后自动记录",autostart);auto.IsChecked=File.Exists(link);menu.Items.Add(auto);
+        var warn=item("学习时提前提醒易切换时段",()=>changePrefs(()=>prefs.headsUp=!prefs.headsUp));
+        warn.IsChecked=prefs.headsUp;menu.Items.Add(warn);
         var reminder=item("23:30 Windows 复盘提醒",()=>changePrefs(()=>prefs.reminder=prefs.reminder<0?1410:-1));
         reminder.IsChecked=prefs.reminder>=0;menu.Items.Add(reminder);
         menu.Items.Add(item("复盘说明与晚报隐私",guide));
@@ -95,7 +97,7 @@ partial class ScreenApp {
         trayPause=menu.Items.Add("暂停记录",null,(o,e)=>toggle());
         menu.Items.Add("退出并停止记录",null,(o,e)=>exit());
         tray.ContextMenuStrip=menu;tray.MouseClick+=(o,e)=>{if(e.Button==Forms.MouseButtons.Left)bring();};
-        tray.BalloonTipClicked+=(o,e)=>{reviewing=true;weekly=false;bring();};
+        tray.BalloonTipClicked+=(o,e)=>{extra="";stopReplay();reviewing=true;weekly=false;bring();};
         updateTray();tray.Visible=true;
         win.Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(tray.Icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
     }
@@ -108,15 +110,19 @@ partial class ScreenApp {
         get<Button>("next").IsEnabled=first<start(DateTime.Today);
         get<Button>("today").Content=weekly?"本周":"今天";
         get<TextBlock>("period").Text=weekly?first.ToString("yyyy/M/d")+" – "+first.AddDays(6).ToString("M/d"):date.ToString("yyyy年M月d日  ddd",new CultureInfo("zh-CN"));
-        foreach(string key in new[]{"review","day","week"}){
-            var b=get<Button>(key);bool chosen=key==(reviewing?"review":weekly?"week":"day");
+        foreach(string key in new[]{"review","day","week","trace","ask"}){
+            var b=get<Button>(key);bool chosen=key==(extra!=""?extra:reviewing?"review":weekly?"week":"day");
             b.Background=brush(chosen?"#365FE9":"#FFFFFF");b.Foreground=brush(chosen?"#FFFFFF":"#334361");
         }
         get<TextBlock>("status").Text=tracker.paused?"已暂停":tracker.error!=""?"保存失败":"正在记录";
         get<System.Windows.Shapes.Ellipse>("dot").Fill=brush(tracker.error!=""?"#E65C54":tracker.paused?"#F6B446":"#19AD83");
         get<Button>("pause").Content=tracker.paused?"继续记录":"暂停记录";
-        get<StackPanel>("statsView").Visibility=reviewing?Visibility.Collapsed:Visibility.Visible;
+        get<StackPanel>("traceView").Visibility=extra=="trace"?Visibility.Visible:Visibility.Collapsed;
+        get<StackPanel>("askView").Visibility=extra=="ask"?Visibility.Visible:Visibility.Collapsed;
+        get<StackPanel>("statsView").Visibility=reviewing||extra!=""?Visibility.Collapsed:Visibility.Visible;
         get<StackPanel>("reportView").Visibility=reviewing?Visibility.Visible:Visibility.Collapsed;
+        if(extra=="trace"){renderTrace(data);return;}
+        if(extra=="ask"){renderAsk();return;}
         if(reviewing){reviewScreen(makeReport(date,data));return;}
         int[] total=new int[5];int bins=weekly?7:24;
         int[,] buckets=new int[bins,5];
@@ -229,7 +235,7 @@ partial class ScreenApp {
         var bitmap=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
         bitmap.Render(root);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
         using(var s=File.Create(Path.Combine(folder,"preview.png")))png.Save(s);
-        weekly=false;render(tracker.read(d,1));win.UpdateLayout();testReview(folder);
+        weekly=false;render(tracker.read(d,1));win.UpdateLayout();testReview(folder);checkV2(folder);
         File.WriteAllText(Path.Combine(folder,"ok.txt"),"PASS");quitting=true;win.Close();
     }
     [STAThread]static int Main(string[] args){

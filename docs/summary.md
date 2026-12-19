@@ -25,6 +25,7 @@ Get-Content -Raw -LiteralPath "$env:LOCALAPPDATA\ScreenTimeLocal\summary-$day.js
 | study / entertainment / game / other | 各类前台秒数 |
 | longestStudy | 最长连续学习类软件秒数 |
 | switches / afterSwitch | 排除计划休息后的切换次数、对应娱乐和游戏秒数 |
+| returns / meanReturn | 已确认返回次数及平均离开秒数，无完整记录时均为 0 |
 | planned | 排除的计划休息次数 |
 | peakHour / peakLeisure | 娱乐与游戏最多的整点小时和该小时的娱乐游戏秒数 |
 | limit | 每日娱乐游戏上限秒数，0 表示未设置 |

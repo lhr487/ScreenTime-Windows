@@ -25,6 +25,6 @@ try {
     $w.Dispose()
     $bmp.Dispose()
     $fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-    & "$fw\csc.exe" /nologo /target:winexe /optimize+ /codepage:65001 /out:$OutputExe /win32icon:ScreenTime.ico /resource:Window.xaml,Window.xaml /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\WindowsBase.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll Tracker.cs App.cs Review.cs ReviewUI.cs
+    & "$fw\csc.exe" /nologo /target:winexe /optimize+ /codepage:65001 /out:$OutputExe /win32icon:ScreenTime.ico /resource:Window.xaml,Window.xaml /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\WindowsBase.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll /r:System.Web.Extensions.dll Tracker.cs App.cs Review.cs ReviewUI.cs Timeline.cs Questions.cs Chat.cs Checks.cs
     if($LASTEXITCODE -ne 0){throw 'Build failed'}
 } finally {Pop-Location}

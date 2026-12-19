@@ -116,6 +116,7 @@ class Tracker {
         return result;
     }
     Stopwatch clock=Stopwatch.StartNew();long previous,lastWrite;
+    DateTime lastSample;
     public void start(){
         SystemEvents.SessionSwitch+=(o,e)=>{
             if(e.Reason==SessionSwitchReason.SessionLock || e.Reason==SessionSwitchReason.RemoteDisconnect)locked=true;
@@ -130,7 +131,10 @@ class Tracker {
         previous+=1000L*count;
         if(!paused){
             current=detect();
-            record(DateTime.Now,current,count);
+            DateTime wall=DateTime.Now;
+            if(Math.Abs((wall-lastSample).TotalSeconds-count)>3)separate=true;
+            lastSample=wall;
+            record(wall,current,count);
         }
         if(now-lastWrite>=15000){flush();lastWrite=now;}
     }

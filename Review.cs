@@ -7,6 +7,8 @@ using System.Globalization;
 
 class Preferences {
     public int limit=0, reminder=1410;
+    public bool headsUp=true;
+    public DateTime warned=DateTime.MinValue;
     public DateTime last=DateTime.MinValue;
     public HashSet<string> planned=new HashSet<string>();
     public string path {get{return Path.Combine(Tracker.folder,"review.ini");}}
@@ -15,6 +17,8 @@ class Preferences {
         foreach(string line in File.ReadAllLines(path)){
             string[] a=line.Split('=');int n;
             if(a.Length!=2)continue;
+            if(a[0]=="headsUp")headsUp=a[1]=="1";
+            if(a[0]=="warned")DateTime.TryParseExact(a[1],"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out warned);
             if(a[0]=="rest")planned.Add(a[1]);
             if(a[0]=="last")DateTime.TryParseExact(a[1],"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out last);
             if(!int.TryParse(a[1],out n))continue;
@@ -24,6 +28,8 @@ class Preferences {
     }
     public void save(){
         var lines=new List<string>{"limit="+limit,"reminder="+reminder,"last="+last.ToString("yyyyMMdd")};
+        lines.Add("headsUp="+(headsUp?"1":"0"));
+        lines.Add("warned="+warned.ToString("yyyyMMdd"));
         lines.AddRange(planned.Select(x=>"rest="+x));
         write(path,string.Join(Environment.NewLine,lines));
     }
@@ -41,7 +47,21 @@ class Run {
     public string key {get{return first.ToString("yyyyMMddHHmm")+"-"+index;}}
 }
 class Interruption {
-    public Run study,play;
+    public Run study,play,returned;
+    public int away,fun;
+    public DateTime left;
+    public List<string> after=new List<string>();
+    public List<string> via=new List<string>();
+    public string path {
+        get {
+            var names=new List<string>{study.lastName};
+            names.AddRange(via);
+            names.Add(play.name);names.AddRange(after);
+            if(returned!=null)names.Add(returned.name);
+            if(names.Count>8)names=names.Take(4).Concat(new[]{"…"}).Concat(names.Skip(names.Count-3)).ToList();
+            return string.Join("  →  ",names.Select(Tracker.display));
+        }
+    }
     public bool rest;
 }
 class Daily {
@@ -50,7 +70,10 @@ class Daily {
     public int active {get{return sum[0]+sum[1]+sum[2]+sum[3];}}
     public int leisure {get{return sum[1]+sum[2];}}
     public int count {get{return events.Count(x=>!x.rest);}}
-    public int interrupted {get{return events.Where(x=>!x.rest).Sum(x=>x.play.sec);}}
+    public int interrupted {get{return events.Where(x=>!x.rest).Sum(x=>x.fun);}}
+    public List<Interruption> completed {get{return events.Where(x=>!x.rest && x.returned!=null).ToList();}}
+    public int meanReturn {get{var a=completed;return a.Count==0?0:(int)Math.Round(a.Average(x=>x.away));}}
+    public Run current;
     public Run longest,top;
     public int peak {get{return leisure>0?Array.IndexOf(hourPlay,hourPlay.Max()):-1;}}
     public DateTime first,last;
@@ -72,23 +95,50 @@ class Daily {
         }
         longest=runs.Where(x=>x.kind==0).OrderByDescending(x=>x.sec).FirstOrDefault();
         top=runs.Where(x=>x.kind==1).OrderByDescending(x=>x.sec).FirstOrDefault();
+        current=runs.Last();
         for(int i=0;i<runs.Count;i++){
             Run s=runs[i];if(s.kind!=0 || s.sec<120)continue;
             int j=i+1;
-            if(j<runs.Count && !runs[j].separate && runs[j].kind==3 && runs[j].sec<=15)j++;
+            if(j<runs.Count && !runs[j].separate && runs[j].kind==3 && runs[j].sec<=300)j++;
             if(j==runs.Count || runs[j].separate)continue;
             Run t=runs[j];
-            samples[s.end.Hour]++;
+            samples[runs[i+1].first.Hour]++;
             if(t.kind!=1 || t.sec<30)continue;
             bool rest=prefs.planned.Contains(t.key);
-            events.Add(new Interruption{study=s,play=t,rest=rest});
-            if(!rest)hits[s.end.Hour]++;
+            var item=new Interruption{study=s,play=t,rest=rest,left=runs[i+1].first};
+            int stop=rows.Count;
+            // Only one excursion per study block. Accumulate recorded seconds, never elapsed wall time.
+            for(int k=i+1;k<runs.Count;k++){
+                Run step=runs[k];
+                if(step.separate || step.kind==4){stop=step.index;break;}
+                if(step.kind==0 && step.sec>=120){item.returned=step;stop=step.index;break;}
+                item.away+=step.sec;
+                if(step.kind==1)item.fun+=step.sec;
+            }
+            for(int k=runs[i+1].index;k<t.index;k++){
+                var name=rows[k].name;
+                if(name!=Tracker.Desktop && name!=Tracker.Unknown && item.via.LastOrDefault()!=name)item.via.Add(name);
+            }
+            string previous=t.name;
+            for(int k=t.index;k<stop;k++){
+                string name=rows[k].name;
+                if(name==previous || name==Tracker.Desktop || name==Tracker.Unknown)continue;
+                item.after.Add(name);previous=name;
+            }
+            events.Add(item);
+            if(!rest)hits[item.left.Hour]++;
         }
     }
 }
 class History {
     public int days,peak=-1,hit,total,study,leisure;
     // Smooth the hour's observed switch rate toward the overall personal rate.
+    public bool warn(DateTime now,Preferences p,Daily d){
+        if(!p.headsUp || p.warned.Date==now.Date || peak<0 || total<5 || hit*5<total*2)return false;
+        if(d.current==null || d.current.kind!=0 || d.current.sec<120 || d.current.end.Date!=now.Date || (now-d.current.end).TotalMinutes>=2)return false;
+        int delta=peak*60-now.Hour*60-now.Minute;
+        return delta>=-15 && delta<=5;
+    }
     public History(IEnumerable<Daily> data){
         int[] trials=new int[24],switches=new int[24],dates=new int[24];
         foreach(var d in data){
@@ -128,8 +178,10 @@ class Report {
     public string evidence(){
         if(day.active==0)return "有记录后会在这里显示学习片段和娱乐时段。";
         if(day.count>0){
-            var biggest=day.events.Where(x=>!x.rest).OrderByDescending(x=>x.play.sec).First();
-            return "切换后的娱乐共 "+fmt(day.interrupted)+"。最长一次在 "+biggest.play.first.ToString("HH:mm")+" 左右，从 "+Tracker.display(biggest.study.lastName)+" 切到 "+Tracker.display(biggest.play.name)+"。";
+            var biggest=day.events.Where(x=>!x.rest).OrderByDescending(x=>x.fun).First();
+            return "切换后娱乐共 "+fmt(day.interrupted)+"。"+(day.completed.Count>0?
+                day.completed.Count+" 次确认返回，平均离开 "+fmt(day.meanReturn)+"。":
+                "暂未观察到连续 2 分钟的学习回归。")+"  最长一段从 "+biggest.play.first.ToString("HH:mm")+" 左右开始。";
         }
         if(day.sum[0]<120 || day.longest==null || day.longest.sec<120)return "暂时没有连续满 2 分钟的学习记录。浏览器里的学习可能被归入了「其他」。";
         return "从 "+day.longest.first.ToString("HH:mm")+" 左右开始，先使用了 "+Tracker.display(day.longest.name)+"。记录中没有待确认的娱乐切换。";
@@ -137,7 +189,7 @@ class Report {
     public string tip(){
         if(day.active==0)return "有数据后再给建议。";
         if(day.count>0){
-            var e=day.events.Where(x=>!x.rest).OrderByDescending(x=>x.play.sec).First();
+            var e=day.events.Where(x=>!x.rest).OrderByDescending(x=>x.fun).First();
             return "下次在 "+e.play.first.ToString("HH")+" 点左右学习时，先把 "+Tracker.display(e.play.name)+" 关掉。完成一道题后，再决定是否休息。";
         }
         if(limit>0 && day.leisure>limit)return "娱乐和游戏比目标多了 "+fmt(day.leisure-limit)+"。下次打开前先设一个 "+Math.Min(15,limit/60)+" 分钟的计时器，到点再决定是否继续。";
@@ -158,8 +210,8 @@ class Report {
         int[] values={int.Parse(now.ToString("yyyyMMdd")),now.Hour*100+now.Minute,
             day.first.Hour*100+day.first.Minute,day.last.Hour*100+day.last.Minute,
             day.active,day.sum[0],day.sum[1],day.sum[2],day.sum[3],day.sum[4],day.longest==null?0:day.longest.sec,day.count,day.interrupted,day.events.Count-day.count,
-            day.peak,day.hourPlay.Max(),limit,history.days,history.peak,history.hit,history.total,history.study,history.leisure};
-        string[] keys="date generated first last active study entertainment game other idle longestStudy switches afterSwitch planned peakHour peakLeisure limit priorDays priorHour priorHits priorTrials priorStudy priorLeisure".Split(' ');
+            day.peak,day.hourPlay.Max(),limit,history.days,history.peak,history.hit,history.total,history.study,history.leisure,day.completed.Count,day.meanReturn};
+        string[] keys="date generated first last active study entertainment game other idle longestStudy switches afterSwitch planned peakHour peakLeisure limit priorDays priorHour priorHits priorTrials priorStudy priorLeisure returns meanReturn".Split(' ');
         return "{"+string.Join(",",keys.Select((k,i)=>"\""+k+"\":"+values[i].ToString(CultureInfo.InvariantCulture)))+"}";
     }
     public static string summaryPath(DateTime date){return Path.Combine(Tracker.folder,"summary-"+date.ToString("yyyy-MM-dd")+".json");}

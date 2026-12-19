@@ -16,7 +16,7 @@ partial class ScreenApp {
     static History cachedHistory;
     static string reportError="";
     static void view(bool review,bool week){
-        reviewing=review;weekly=week;
+        stopReplay();extra="";reviewing=review;weekly=week;
         get<ScrollViewer>("scroll").ScrollToTop();refresh();
     }
     static Report makeReport(DateTime at,List<Usage> rows){
@@ -37,6 +37,10 @@ partial class ScreenApp {
             if(tray!=null && tray.Visible && prefs.due(now) && r.day.active>0){
                 prefs.last=now.Date;prefs.save();
                 tray.ShowBalloonTip(12000,"屏幕时间 · 今晚复盘","学习 "+Report.fmt(r.day.sum[0])+"，娱乐与游戏 "+Report.fmt(r.day.leisure)+"。点击查看明日建议。",Forms.ToolTipIcon.Info);
+            }else if(tray!=null && tray.Visible && !tracker.paused && r.history.warn(now,prefs,r.day)){
+                prefs.warned=now.Date;prefs.save();
+                tray.ShowBalloonTip(12000,"学习提醒 · "+Report.hours(r.history.peak),
+                    "此前同一时段，"+r.history.total+" 段学习中有 "+r.history.hit+" 次转入娱乐。试试完成手头的小任务后再切换。",Forms.ToolTipIcon.Info);
             }
         }catch(Exception ex){reportError="复盘汇总更新失败 · "+ex.Message;}
     }
@@ -58,7 +62,7 @@ partial class ScreenApp {
         menu.PlacementTarget=get<Button>("budget");menu.Placement=PlacementMode.Bottom;menu.IsOpen=true;
     }
     static void guide(){
-        MessageBox.Show(win,"学习时长按软件分类计算。连续学习至少 2 分钟后切到娱乐或游戏，并持续至少 30 秒，才算一次可能的中断。中间允许经过最多 15 秒的「其他」。空闲、暂停和跨天会分开统计。时间点精确到分钟。\n\n标为计划休息后，这一段不再算中断，但仍计入娱乐总量。娱乐上限用于对照，不会强制关闭软件。变更上限后历史页面也会按新上限显示。\n\n习惯分析只用所选日期之前的 14 天。至少有 3 天使用记录，且同一个钟点有至少 3 段可判断的学习、至少 2 天发生切换，才会提示。按个人平均切换率校正小样本。\n\nWindows 提醒只在程序运行时显示。本程序离线运行，不会上传使用记录。若自行配置第三方晚报，请在对应服务中管理任务。","复盘说明");
+        MessageBox.Show(win,"学习时长按软件分类计算。连续学习至少 2 分钟后切到娱乐或游戏，并持续至少 30 秒，才算一次可能的中断。中间允许经过最多 5 分钟的「其他」。返回时间按下一段持续至少 2 分钟的学习起点计算，期间多次娱乐合并，未确认返回不计入平均值。空闲、暂停和跨天会分开统计。时间点精确到分钟。\n\n标为计划休息后，这一段不再算中断，但仍计入娱乐总量。娱乐上限用于对照，不会强制关闭软件。变更上限后历史页面也会按新上限显示。\n\n习惯分析只用所选日期之前的 14 天。至少有 3 天使用记录，且同一个钟点有至少 3 段可判断的学习、至少 2 天发生切换，才会提示。按个人平均切换率校正小样本。\n\nWindows 提醒只在程序运行时显示。默认离线运行。可选模型仅在主动连接后向本机 Ollama 发送问题和数字汇总。若自行配置第三方晚报，请在对应服务中管理任务。","复盘说明");
     }
     static void metric(string label,string value,string note,int index,int color){
         var box=new StackPanel();
@@ -90,11 +94,11 @@ partial class ScreenApp {
             var action=new Button{Content=e.rest?"撤销休息标记":"标为计划休息",FontSize=12,Padding=new Thickness(10,5,10,5),Foreground=brush(e.rest?"#64728F":"#365FE9")};
             action.Click+=(o,a)=>changePrefs(()=>{if(!prefs.planned.Remove(key))prefs.planned.Add(key);});
             DockPanel.SetDock(action,Dock.Right);dock.Children.Add(action);
-            var amount=txt(Report.fmt(e.play.sec),14,e.rest?"#70839E":"#6942BB");amount.Margin=new Thickness(15,0,16,0);
+            var amount=txt(e.returned==null?"未确认返回":"离开 "+Report.fmt(e.away),14,e.rest?"#70839E":"#6942BB");amount.Margin=new Thickness(15,0,16,0);
             DockPanel.SetDock(amount,Dock.Right);dock.Children.Add(amount);
-            var when=txt(e.play.first.ToString("HH:mm"),14,"#465C83");when.Width=69;dock.Children.Add(when);
-            var text=txt((e.rest?"休息  ·  ":"")+Tracker.display(e.study.lastName)+"  →  "+Tracker.display(e.play.name),14,"#253650");
-            text.ToolTip="此前连续学习 "+Report.fmt(e.study.sec)+"，此处显示切换时的应用";dock.Children.Add(text);list.Children.Add(dock);
+            var when=txt(e.left.ToString("HH:mm"),14,"#465C83");when.Width=69;dock.Children.Add(when);
+            var text=txt((e.rest?"休息  ·  ":"")+e.path,14,"#253650");
+            text.ToolTip=e.path+"  ·  此前学习 "+Report.fmt(e.study.sec)+"，期间娱乐 "+Report.fmt(e.fun);dock.Children.Add(text);list.Children.Add(dock);
         }
         get<TextBlock>("foot").Text=tracker.error!=""?"保存失败 · "+tracker.error:reportError!=""?reportError:
             "按软件分类估算    ·    可以在「按天」修改分类    ·    "+(prefs.reminder<0?"Windows 提醒已关闭":"Windows 提醒 23:30")+"    ·    标为休息仍计入娱乐总量";

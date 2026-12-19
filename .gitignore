@@ -22,3 +22,5 @@ error.txt
 *.png
 !docs/review.png
 !docs/week.png
+!docs/trace.png
+!docs/ask.png
