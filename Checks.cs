@@ -7,8 +7,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("屏幕时间")]
 [assembly: AssemblyProduct("ScreenTime-Windows")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyFileVersion("0.2.1.0")]
 
 partial class ScreenApp {
     static void expect(bool condition,string label){if(!condition)throw new Exception("Check failed: "+label);}
@@ -28,6 +28,81 @@ partial class ScreenApp {
         const string study="星笺自习室",game="云鲸远征",fun="浮岛剧场",chat="橙子信箱",web="纸舟浏览器";
         DateTime startAt=date.AddHours(16);
         var p=new Preferences();p.planned.Clear();p.headsUp=true;p.warned=DateTime.MinValue;
+        {
+            var sample = Enumerable.Range(0,14)
+                .Select(i => new Usage(date.AddDays(-i).AddHours(16),study,60)).ToList();
+            Func<string,string> query = q => Questions.answer(q,date,sample,tracker,p);
+            foreach (string q in new[]{"最近7天学了多久","近7天学了多久","过去七天学了多久"})
+                expect(query(q).Contains("学习软件 7分"),"seven "+q);
+            expect(query("本周学了多久").Contains("学习软件 6分"),"monday start");
+            expect(query("近14天学了多久").Contains("学习软件 14分"),"fourteen");
+            expect(query("最近30天学了多久").Contains("暂不支持"),"unsupported range");
+            sample.RemoveAt(2);
+            string result = query("最近7天学了多久");
+            expect(result.Contains("学习软件 6分") && result.Contains("6 天有记录"),"missing day");
+            expect(result.Contains("6月9日–6月15日"),"calendar bounds");
+            expect(Questions.answer("本周学了多久",date.AddDays(-5),sample,tracker,p).Contains("学习软件 1分"),"monday");
+            expect(query("近 7 天和近两周学了多久").Contains("暂不支持"),"conflicting periods");
+            expect(query("近 7 天学习趋势").Contains("只支持"),"fixed trend");
+            expect(query("近两周星笺自习室用了多久").Contains("合计 13分"),"app scope");
+            sample.Clear();
+            expect(query("近7天学了多久").Contains("没有前台记录"),"empty range");
+        }
+        {
+            var cross = scene(startAt.AddSeconds(50),study,70);
+            var strip = new Tape(cross,tracker);
+            int first = 16*3600+50;
+            expect(strip.clips.Count==1 && strip.first==first,"partial first minute");
+            expect(strip.last+1-strip.first==70 && strip.clips[0].sec==70,"conserve seconds");
+            expect(strip.locate(first+69)==0 && strip.locate(first+70)==1,"half-open range");
+            cross[1].split=true;
+            expect(new Tape(cross,tracker).clips.Count==2,"pause boundary");
+            var gap = new Tape(scene(startAt,study,60,null,60,study,60),tracker);
+            expect(gap.clips.Count==2 && gap.clips[1].from-gap.clips[0].to==60,"true gap");
+            var mixed = new Tape(scene(startAt.AddSeconds(50),chat,5,study,65),tracker);
+            expect(mixed.clips.Count==2 && mixed.clips[1].sec==65,"ordered minute");
+            expect(new Tape(scene(date.AddDays(1).AddSeconds(-10),study,70),tracker).clips.Count==2,"separate days");
+        }
+        {
+            var opt = new Preferences();
+            opt.planned.Clear();
+            var five = Enumerable.Range(1,5)
+                .Select(i=>scene(startAt.AddDays(-i),study,120,chat,35,fun,60,study,120)).ToList();
+            Func<History> historyFor = () => new History(five.Select(r=>new Daily(r,tracker,opt)));
+            var before = historyFor();
+            expect(before.hit==5 && before.total==5,"five eligible");
+            var key = new Daily(five[0],tracker,opt).events.Single().play.key;
+            opt.planned.Add(key);
+            var after = historyFor();
+            expect(after.hit==4 && after.total==4,"planned denominator");
+            var one = new Daily(five[0],tracker,opt);
+            expect(one.leisure==60 && one.count==0 && one.completed.Count==0,"rest is still leisure");
+            string reply = Questions.answer("打开橙子信箱之后转去娱乐的概率",date,
+                five.SelectMany(r=>r).ToList(),tracker,opt);
+            expect(reply.Contains("4 次"),"same exclusions");
+            var studying = new Daily(scene(startAt.AddMinutes(-4),study,120),tracker,opt);
+            expect(!after.warn(startAt.AddMinutes(-2),opt,studying),"below warning threshold");
+            opt.planned.Remove(key);
+            expect(historyFor().total==5,"undo restores sample");
+            var miss=new Daily(scene(startAt,study,120,fun,29),tracker,opt);
+            expect(miss.samples[16]==1 && miss.hits[16]==0,"true negative");
+            // Read the original CSV and rest key through the same cache as the review screen.
+            DateTime anchor=date.AddDays(-30);
+            foreach(var batch in five)
+                File.WriteAllLines(Tracker.file(batch[0].when.AddDays(-30)),
+                    batch.Select(u=>u.when.ToString("HHmm")+","+u.sec+","+u.name));
+            string savedKey=anchor.AddDays(-1).ToString("yyyyMMdd")+"1602-3";
+            prefs=opt;
+            Func<string> summary=()=>makeReport(anchor,new List<Usage>()).numbers(anchor);
+            expect(summary().Contains("\"priorTrials\":5"),"legacy CSV");
+            changePrefs(()=>prefs.planned.Add(savedKey));
+            view(false,false);view(true,false);
+            expect(summary().Contains("\"priorHits\":4,\"priorTrials\":4"),"refresh history");
+            prefs=new Preferences();cachedHistory=null;
+            expect(summary().Contains("\"priorHits\":4,\"priorTrials\":4"),"reload saved rest");
+            changePrefs(()=>prefs.planned.Remove(savedKey));
+            expect(summary().Contains("\"priorHits\":5,\"priorTrials\":5"),"refresh undo");
+        }
         Func<List<Usage>,Daily> daily=items=>new Daily(items,tracker,p);
         var data=scene(startAt,study,1500,chat,120,fun,330,game,270,study,1200,web,60,fun,180,study,620,Tracker.Idle,240,study,300,game,60);
         var analysis=daily(data);

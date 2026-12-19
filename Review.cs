@@ -102,9 +102,10 @@ class Daily {
             if(j<runs.Count && !runs[j].separate && runs[j].kind==3 && runs[j].sec<=300)j++;
             if(j==runs.Count || runs[j].separate)continue;
             Run t=runs[j];
-            samples[runs[i+1].first.Hour]++;
-            if(t.kind!=1 || t.sec<30)continue;
-            bool rest=prefs.planned.Contains(t.key);
+            bool hit=t.kind==1 && t.sec>=30;
+            bool rest=hit && prefs.planned.Contains(t.key);
+            if(!rest)samples[runs[i+1].first.Hour]++;
+            if(!hit)continue;
             var item=new Interruption{study=s,play=t,rest=rest,left=runs[i+1].first};
             int stop=rows.Count;
             // Only one excursion per study block. Accumulate recorded seconds, never elapsed wall time.

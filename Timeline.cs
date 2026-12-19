@@ -15,21 +15,43 @@ class Clip {
 class Tape {
     public List<Clip> clips=new List<Clip>();
     public int first,last;
+    static bool adjacent(Usage a,Usage b){
+        return !b.split && a.when.Date==b.when.Date && b.when==a.when.AddMinutes(1);
+    }
+    static int[] layoutStarts(List<Usage> rows){
+        var starts=new int[rows.Count];
+        int cursor=0;
+        for(int i=0;i<rows.Count;){
+            int end=i+1,seconds=rows[i].sec;
+            while(end<rows.Count && !rows[end].split && rows[end].when==rows[i].when)
+                seconds+=rows[end++].sec;
+            int minute=rows[i].when.Hour*3600+rows[i].when.Minute*60;
+            cursor=Math.Max(cursor,minute);
+            // Only the first bucket of a continuous recording can start late.
+            if((i==0 || !adjacent(rows[i-1],rows[i])) && end<rows.Count && adjacent(rows[end-1],rows[end]))
+                cursor=Math.Max(cursor,minute+60-seconds);
+            for(;i<end;i++){
+                starts[i]=cursor;
+                cursor+=rows[i].sec;
+            }
+        }
+        return starts;
+    }
     public Tape(List<Usage> rows,Tracker tracker){
         // Existing files contain an ordered list within each minute. Offsets are approximate.
-        int cursor=0;
+        var starts=layoutStarts(rows);
         for(int i=0;i<rows.Count;i++){
-            Usage u=rows[i];int minute=u.when.Hour*3600+u.when.Minute*60;
-            int t=Math.Max(minute,cursor);
+            Usage u=rows[i];int t=starts[i];
             var prior=clips.LastOrDefault();
-            if(prior==null || u.split || t!=prior.to || prior.app!=u.name){
+            if(prior==null || u.split || t!=prior.to || prior.app!=u.name ||
+               (u.when!=rows[i-1].when && !adjacent(rows[i-1],u))){
                 prior=new Clip{from=t,cat=tracker.cat(u.name),app=u.name,index=i};
                 clips.Add(prior);
             }
-            prior.sec+=u.sec;cursor=prior.to=t+u.sec;
+            prior.sec+=u.sec;prior.to=t+u.sec;
         }
         if(clips.Count==0)return;
-        first=clips[0].from;last=cursor-1;
+        first=clips[0].from;last=clips.Last().to-1;
     }
     public int locate(int time){
         int l=0,r=clips.Count;

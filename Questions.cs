@@ -43,15 +43,47 @@ static class Questions {
         return best;
     }
     static string fmt(int seconds){return Report.fmt(seconds);}
+    static int requestedDays(string q,DateTime at){
+        string s=Regex.Replace(q,@"\s+","");
+        int days=0;
+        foreach(Match m in Regex.Matches(s,@"本周|这周|今天|今日|当天|(?:最近|近|过去|前|这)?[\d零一二两三四五六七八九十百]+(?:个星期|星期|周|天|日|个月|月|年)")){
+            string period=Regex.Replace(m.Value,@"^(最近|近|过去|前|这)(?=.)","");
+            int n;
+            if(m.Value=="本周" || m.Value=="这周")n=((int)at.DayOfWeek+6)%7+1;
+            else if(Regex.IsMatch(period,"^(今天|今日|当天)$"))n=1;
+            else if(Regex.IsMatch(period,"^([7七]天|[1一]周)$"))n=7;
+            else if(Regex.IsMatch(period,"^((14|十四)天|[二两2]周)$"))n=14;
+            else if(m.Value=="一个月" && intent(q)=="save")continue;
+            else return -1;
+            if(days!=0 && days!=n)return -1;
+            days=n;
+        }
+        return days;
+    }
+    static string coverage(DateTime from,DateTime to,int count){
+        string format=from.Year==to.Year?"M月d日":"yyyy年M月d日";
+        return from.ToString(format)+(from==to?"":"–"+to.ToString(format))+"，"+count+" 天有记录。";
+    }
     public static string answer(string question,DateTime at,List<Usage> rows,Tracker tracker,Preferences prefs){
         string q=question.ToLowerInvariant().Trim();
+        at=at.Date;
+        string type=intent(q);
+        int requested=requestedDays(q,at);
+        if(requested<0 || Regex.IsMatch(q,"上个月|上星期|本月|这个月|今年|去年|前天|近半个月|过去一个季度") ||
+           (q.Contains("上周") && !Regex.IsMatch(q,"相比|比较|变化|趋势")))
+            return "暂不支持这个日期范围。请选定日期后，只问当天、本周、近 7 天或近 14 天。";
+        if(q.Contains("昨天"))return "请先用上方箭头选到要查看的日期，再问这一天的使用情况。";
+        if(requested>0){
+            if(type=="trend" && requested!=14)return "趋势只支持近 14 天，比较前后两个 7 天。";
+            if(type=="save" && requested!=14)return "减半估算只支持用近 14 天的日均值推算 30 天。";
+            if(type=="advice" && requested!=1)return "建议只支持所选当天和此前 14 天的历史对照。";
+            if(type=="risk" && requested!=14)return "应用概率只支持含所选日的近 14 天，时段风险只统计所选日之前的 14 天。";
+        }
         var past=rows.Where(x=>x.when.Date<=at && x.when.Date>=at.AddDays(-13)).ToList();
         var selected=past.Where(x=>x.when.Date==at).ToList();
         var d=new Daily(selected,tracker,prefs);
         var history=rows.Where(x=>x.when.Date<at && x.when.Date>=at.AddDays(-14)).GroupBy(x=>x.when.Date).Select(g=>new Daily(g.ToList(),tracker,prefs)).ToList();
         var report=new Report(d,new History(history),prefs);
-        string type=intent(q);
-        if(q.Contains("昨天")||q.Contains("上个月")||q.Contains("上星期"))return "请先用上方箭头选到要查看的日期，再问这一天的使用情况。";
         if(type=="risk" && Regex.IsMatch(q,"打开|之后|以后|概率")){
             // Count study exits via this app, not all use of the application.
             var counts=new List<bool>();
@@ -82,26 +114,34 @@ static class Questions {
                 }
             }
             if(app!="" || q.Contains("打开")){
-                if(counts.Count<5)return "近 14 天，符合条件的学习后切换样本只有 "+counts.Count+" 次。至少 5 次才显示该应用的历史频率。";
+                string range=coverage(at.AddDays(-13),at,past.Where(x=>x.name!=Tracker.Idle).Select(x=>x.when.Date).Distinct().Count());
+                if(counts.Count<5)return range+"符合条件的学习后切换样本只有 "+counts.Count+" 次。至少 5 次才显示该应用的历史频率。";
                 int hits=counts.Count(x=>x);
-                return "近 14 天，从学习转到 "+app+" 的 "+counts.Count+" 次可判断记录中，"+hits+" 次在 5 分钟内转去娱乐并持续至少 30 秒，约占 "+Math.Round(100.0*hits/counts.Count)+"%。这只描述已记录的切换。";
+                return range+"从学习转到 "+app+" 的 "+counts.Count+" 次可判断记录中，"+hits+" 次在 5 分钟内转去娱乐并持续至少 30 秒，约占 "+Math.Round(100.0*hits/counts.Count)+"%。这只描述已记录的切换。";
             }
         }
-        if(type=="risk")return report.habit()+" 这是历史频率，不能预测某一次切换。";
+        if(type=="risk"){
+            if(requested>0)return "时段风险只统计所选日之前的 14 天，不含所选日。请直接问「几点容易分心」。";
+            return coverage(at.AddDays(-14),at.AddDays(-1),report.history.days)+report.habit()+" 这是历史频率，不能预测某一次切换。";
+        }
         if(type=="trend"){
+            string range=coverage(at.AddDays(-13),at,past.Where(x=>x.name!=Tracker.Idle).Select(x=>x.when.Date).Distinct().Count());
             var a=past.Where(x=>x.when.Date>=at.AddDays(-6) && x.name!=Tracker.Idle).GroupBy(x=>x.when.Date).ToList();
             var b=past.Where(x=>x.when.Date<at.AddDays(-6) && x.name!=Tracker.Idle).GroupBy(x=>x.when.Date).ToList();
-            if(a.Count<3 || b.Count<3)return "还不能判断趋势。最近 7 天有 "+a.Count+" 天记录，此前 7 天有 "+b.Count+" 天。两段各至少需要 3 天前台记录。";
+            if(a.Count<3 || b.Count<3)return range+"还不能判断趋势。最近 7 天有 "+a.Count+" 天记录，此前 7 天有 "+b.Count+" 天。两段各至少需要 3 天前台记录。";
             int recent=(int)a.Average(g=>g.Where(x=>tracker.cat(x.name)==0).Sum(x=>x.sec));
             int before=(int)b.Average(g=>g.Where(x=>tracker.cat(x.name)==0).Sum(x=>x.sec));
-            return "最近 7 天有记录的 "+a.Count+" 天，日均使用学习软件 "+fmt(recent)+"。此前 7 天有 "+b.Count+" 天记录，日均 "+fmt(before)+"。记录可能只覆盖部分时段，不能据此判断效率或原因。";
+            return range+"最近 7 天有记录的 "+a.Count+" 天，日均使用学习软件 "+fmt(recent)+"。此前 7 天有 "+b.Count+" 天记录，日均 "+fmt(before)+"。记录可能只覆盖部分时段，不能据此判断效率或原因。";
         }
         if(type=="advice")return report.tip();
         bool span=Regex.IsMatch(q,"最近|近两周|14天|两周|过去|平时|通常|一般|每次") || type=="save" || (type=="hour" && !q.Contains("今天"));
-        var window=span?past:selected;
+        int length=requested>0?requested:(span?14:1);
+        span=length>1;
+        DateTime from=at.AddDays(1-length);
+        var window=span?past.Where(x=>x.when.Date>=from).ToList():selected;
         var days=window.Where(x=>x.name!=Tracker.Idle).Select(x=>x.when.Date).Distinct().Count();
-        if(days==0)return "所选时段没有前台记录。可以先换一天查看。";
-        string scope=span?"近 14 天有记录的 "+days+" 天里，":"所选日期内，";
+        string scope=coverage(from,at,days);
+        if(days==0)return scope+"所选时段没有前台记录。可以先换一天查看。";
         var daily=span?window.GroupBy(x=>x.when.Date).Select(g=>new Daily(g.ToList(),tracker,prefs)).ToList():new List<Daily>{d};
         var events=daily.SelectMany(x=>x.events).Where(x=>!x.rest).ToList();
         if(type=="return"){
@@ -117,7 +157,7 @@ static class Questions {
         }
         if(type=="hour"){
             var block=window.Where(x=>tracker.cat(x.name)==0).GroupBy(x=>x.when.Hour).OrderByDescending(g=>g.Sum(x=>x.sec)).FirstOrDefault();
-            if(block==null)return "没有学习软件记录，暂时无法比较时段。";
+            if(block==null)return scope+"没有学习软件记录，暂时无法比较时段。";
             return scope+"使用学习软件最多的时段为 "+Report.hours(block.Key)+"，合计 "+fmt(block.Sum(x=>x.sec))+"。仅凭前台记录无法区分科目或判断哪个时段学习效果最好。";
         }
         var apps=window.Where(x=>x.name!=Tracker.Idle).GroupBy(x=>x.name).OrderByDescending(g=>g.Sum(x=>x.sec)).ToList();

@@ -30,6 +30,6 @@ Get-Content -Raw -LiteralPath "$env:LOCALAPPDATA\ScreenTimeLocal\summary-$day.js
 | peakHour / peakLeisure | 娱乐与游戏最多的整点小时和该小时的娱乐游戏秒数 |
 | limit | 每日娱乐游戏上限秒数，0 表示未设置 |
 | priorDays / priorStudy / priorLeisure | 前 14 天有前台记录的天数、学习总秒数、娱乐游戏总秒数 |
-| priorHour / priorHits / priorTrials | 历史分析选出的钟点、该钟点学习后切换次数和可判断的学习结束次数 |
+| priorHour / priorHits / priorTrials | 所选日之前 14 天选出的钟点、该钟点学习后转娱乐次数和可判断的学习结束次数。两项计数均排除计划休息，未转娱乐的有效样本仍计入 priorTrials |
 
 小时值为 -1 时没有可用结论。首末记录之间可能有暂停、睡眠等未采集的时段。
